@@ -121,8 +121,13 @@ fn main() {
         river,
     };
 
-    // Standard SRP GTO tree (~200-350MB compressed, safe for 2GB servers) vs.
-    // High-Precision offline precompute tree vs. IP-facing-check-raise tree.
+    // Street-aware tree sizing:
+    // - On FLOP (board.len() == 3): keep future Turn/River abstraction to 1 size (75%) so the full tree
+    //   solves in ~1.5-3s on 16 cores instead of exploding 4x-8x in size.
+    // - On TURN / RIVER (board.len() >= 4): tree is 50x-2000x smaller, so expose full 33%/66%/125% overbet
+    //   sizing on the active street with sub-second solve times!
+    let is_flop_solve = req.board.len() == 3;
+    let is_turn_solve = req.board.len() == 4;
     let need_oop_xr = req.hero_is_ip && req.facing_bet > 0;
     let (oop_flop_sizes, ip_flop_sizes, turn_sizes, river_sizes) = if req.high_precision {
         (
@@ -130,6 +135,17 @@ fn main() {
             BetSizeOptions::try_from(("33%, 75%", "")).expect("invalid ip flop sizes"),
             BetSizeOptions::try_from(("50%, 100%", "")).expect("invalid turn sizes"),
             BetSizeOptions::try_from(("75%, 125%", "")).expect("invalid river sizes"),
+        )
+    } else if !is_flop_solve {
+        // Turn or River live solve: fast enough for full 33% / 66% / 125% polarized overbet tree
+        let raise_opt = if need_oop_xr { "50%" } else { "" };
+        (
+            BetSizeOptions::try_from(("", "")).expect("invalid oop flop sizes"),
+            BetSizeOptions::try_from(("33%, 75%", "")).expect("invalid ip flop sizes"),
+            BetSizeOptions::try_from((if is_turn_solve { "33%, 66%, 125%" } else { "75%" }, raise_opt))
+                .expect("invalid turn sizes"),
+            BetSizeOptions::try_from((if is_turn_solve { "75%" } else { "33%, 66%, 125%" }, raise_opt))
+                .expect("invalid river sizes"),
         )
     } else if need_oop_xr {
         (
